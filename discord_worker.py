@@ -2,7 +2,8 @@
 discord_worker.py
 Encapsulates the Discord bot instance, event listeners, Zero-Token Reaction Pin Learning,
 !learn / !scout / !upgrade commands, Silence Protocol, hostility defense overrides,
-403-resilient MP3/MP4 media delivery with automatic Sovereign R2 archival,
+75% reduced uninvoked Discord chatter & trimmed entry preambles,
+Free Forms Email Relay trigger checks, 403-resilient & size-safe MP3/MP4 media delivery,
 live Discord channel directory + channel name resolver, and cross-thread broadcaster.
 """
 
@@ -28,6 +29,7 @@ from capabilities import (
     search_songs_hybrid,
     convert_track_to_media_bytes,
 )
+from capabilities.form_relay import FormRelayManager
 
 LEARN_REACTION_EMOJIS = {"📌", "🌟", "⭐"}
 
@@ -37,6 +39,7 @@ class DiscordWorker:
         self.profile = profile
         self.db = db
         self.engine = engine
+        self.form_relay = FormRelayManager()
         self.token = get_secret_or_env("DISCORD_TOKEN", "")
         raw_channels = get_secret_or_env("ALLOWED_CHANNELS", "")
         self.allowed_channel_ids = [ch.strip() for ch in str(raw_channels).split(",") if ch.strip()]
@@ -56,6 +59,52 @@ class DiscordWorker:
     @property
     def should_run(self) -> bool:
         return bool(self.profile.enable_discord and self.token)
+
+    def _is_user_in_active_dialogue(self, user_id: str, channel_id: str, minutes: int = 2) -> bool:
+        """
+        Checks if THIS specific user was in a direct 2-way exchange with Aurora in this channel
+        within the last `minutes` (instead of latching onto the entire channel).
+        """
+        try:
+            conn = self.db._get_conn()
+            c = conn.cursor()
+            c.execute(
+                """
+                SELECT role FROM user_chat
+                WHERE user_id = ? AND channel_id = ?
+                  AND timestamp >= datetime('now', '-' || ? || ' minutes')
+                ORDER BY id DESC LIMIT 1
+                """,
+                (str(user_id), str(channel_id), int(minutes)),
+            )
+            row = c.fetchone()
+            conn.close()
+            return bool(row and row[0] == "model")
+        except Exception:
+            return False
+
+    def _has_recent_user_session(self, user_id: str, minutes: int = 60) -> bool:
+        """
+        Returns True if the user already chatted within the last `minutes`,
+        allowing Aurora to skip repetitive opening greetings.
+        """
+        try:
+            conn = self.db._get_conn()
+            c = conn.cursor()
+            c.execute(
+                """
+                SELECT 1 FROM user_chat
+                WHERE user_id = ?
+                  AND timestamp >= datetime('now', '-' || ? || ' minutes')
+                LIMIT 1
+                """,
+                (str(user_id), int(minutes)),
+            )
+            row = c.fetchone()
+            conn.close()
+            return bool(row)
+        except Exception:
+            return False
 
     def _refresh_channels_cache_from_guilds(self) -> None:
         if not self.bot or not self.bot.guilds:
@@ -220,13 +269,13 @@ class DiscordWorker:
             if content.startswith("!profile "):
                 facts = content.replace("!profile ", "").strip()
                 self.db.update_l1_profile(user_id, facts)
-                await message.reply(f"Celestial record inscribed into your profile: `{facts}`")
+                await message.reply(f"Recorded to profile: `{facts}`")
                 return
 
             if content.startswith("!note "):
                 note_content = content.replace("!note ", "").strip()
                 self.db.add_l2_episode(user_id, "User Note", note_content)
-                await message.reply(f"Episode anchored in long-term memory: `{note_content}`")
+                await message.reply(f"Note saved: `{note_content}`")
                 return
 
             if content.startswith("!learn ") and is_sov:
@@ -243,19 +292,19 @@ class DiscordWorker:
                     category="Sovereign Strategy",
                     access_tier="Everyone",
                 )
-                await message.reply(f"✨ Inscribed into Permanent Strategy Archives: **{topic_part.title()}**")
+                await message.reply(f"✨ Saved to Strategy Archives: **{topic_part.title()}**")
                 return
 
             if content.startswith("!scout") and is_sov:
                 custom_q = content.replace("!scout", "").strip()
-                await message.reply("🔭 Dispatching Autonomous KoA Update Scout across web, news, and wiki sources...")
+                await message.reply("🔭 Scouting KoA sources...")
                 ok, report = await asyncio.to_thread(self.engine.run_koa_auto_scout, custom_q)
                 await message.reply(f"✨ **Scout Complete:** {report}")
                 return
 
             if content.startswith("!upgrade ") and is_sov:
                 spec = content.replace("!upgrade ", "").strip()
-                await message.reply("🧬 Engaging Self-Upgrade Core & GitHub Actions CI/CD pipeline...")
+                await message.reply("🧬 Synthesizing upgrade & staging to GitHub...")
                 ok, report = await asyncio.to_thread(self.engine.synthesize_and_stage_upgrade, spec, "shared_capability", "all")
                 await message.reply(f"{'✅' if ok else '⚠️'} {report}")
                 return
@@ -268,7 +317,7 @@ class DiscordWorker:
                     content,
                     f"{self.profile.creator_name} (Direct Discord)",
                 )
-                await message.reply(f"Sovereign guide accepted and committed to permanent memory: `{topic_key}`")
+                await message.reply(f"Committed to memory: `{topic_key}`")
                 return
 
             if self.allowed_channel_ids and (channel_id not in self.allowed_channel_ids) and not is_dm:
@@ -276,39 +325,56 @@ class DiscordWorker:
                     return
 
             bot_name_lower = self.profile.bot_name.lower()
-            is_explicit_mention = self.bot.user.mentioned_in(message) or (bot_name_lower in clean_lower)
+            is_reply_to_bot = bool(
+                message.reference
+                and message.reference.resolved
+                and getattr(message.reference.resolved, "author", None) == self.bot.user
+            )
+            mentions_other_user = any(u != self.bot.user for u in message.mentions)
+            is_explicit_mention = (
+                self.bot.user.mentioned_in(message)
+                or (bot_name_lower in clean_lower)
+                or is_reply_to_bot
+            )
             is_silence_cmd = any(st in clean_lower for st in SILENCE_TRIGGERS)
 
             if is_explicit_mention and is_silence_cmd:
                 self.db.set_silence(channel_id)
-                await message.reply("Understood. I shall draw a veil over my resonance and remain silent.")
+                await message.reply("Understood. Entering silence.")
                 return
 
             silence_state, _ = self.db.get_silence_state(channel_id)
+            was_silenced = silence_state in ("silenced", "grace_period")
             if silence_state == "silenced":
                 if is_explicit_mention:
                     self.db.clear_silence(channel_id)
-                    await message.reply("The veil lifts. How may I assist you?")
+                    await message.reply("Veil lifted. How can I help?")
                 else:
                     return
             elif silence_state == "grace_period":
                 if is_explicit_mention:
                     self.db.clear_silence(channel_id)
                 else:
-                    if random.random() < 0.10:
+                    if random.random() < 0.03:
                         self.db.clear_silence(channel_id)
-                        await message.channel.send("My required hour of silence has passed... Am I permitted to speak freely once more?")
+                        await message.channel.send("My hour of silence has passed—may I speak again?")
                     return
 
             is_defense = self.engine.contains_hostility_toward_creator(content)
             if is_defense:
                 self.db.record_abuse_offense(user_id, f"{message.author.name}")
 
-            recently_engaged = self.db.was_channel_recently_engaged(channel_id, minutes=3)
-            should_respond = is_explicit_mention or is_dm or is_defense or recently_engaged
+            # 75% quieter gating: only continue 2-way dialogue with THIS user (within 2 mins)
+            # and never hijack a message directed at another @user.
+            active_two_way = (
+                not mentions_other_user
+                and self._is_user_in_active_dialogue(user_id, channel_id, minutes=2)
+            )
+            should_respond = is_explicit_mention or is_dm or is_defense or active_two_way
 
             if not should_respond:
-                if random.random() < 0.05:
+                # Minimal 1% ambient drop (down from 5%)
+                if random.random() < 0.01:
                     await message.channel.send(self.db.get_random_joke())
                 return
 
@@ -316,15 +382,24 @@ class DiscordWorker:
             clean_prompt = raw_user_text
             if is_defense:
                 clean_prompt = (
-                    f"Someone just said this hostile remark about {self.profile.creator_name}: '{content}'. "
-                    f"Deliver an immediate, razor-sharp verbal defense."
+                    f"Someone said this hostile remark about {self.profile.creator_name}: '{content}'. "
+                    f"Deliver an immediate, sharp 1–2 sentence verbal defense."
                 )
             elif not clean_prompt:
                 return
 
+            # Check Free Forms Email Relay conditions
+            relay_note = await asyncio.to_thread(
+                self.form_relay.evaluate_and_relay,
+                raw_user_text,
+                self.profile.mode_key,
+                "Discord",
+                f"{message.author.name} ({user_id})",
+            )
+
             if any(rt in clean_prompt.lower() for rt in REMEMBER_TRIGGERS):
                 deep_context = self.db.get_deep_memory(user_id)
-                clean_prompt = f"[User requested memory recall. Archived Records:\n{deep_context}\nAnswer user question: {clean_prompt}]"
+                clean_prompt = f"[Archived Records:\n{deep_context}\nAnswer user: {clean_prompt}]"
 
             allowed_tiers = ["Everyone", "Alliance Only", "Sovereign Only"] if is_sov else ["Everyone", "Alliance Only"]
             local_strategy = self.db.query_local_docs(clean_prompt, allowed_tiers=allowed_tiers)
@@ -341,96 +416,128 @@ class DiscordWorker:
             matched_tracks: List[Dict[str, Any]] = []
             if is_song_request(raw_user_text):
                 wants_mp4 = "mp4" in raw_user_text.lower() or "video" in raw_user_text.lower()
+                wants_sc = "soundcloud" in raw_user_text.lower()
                 target_fmt = "mp4" if wants_mp4 else "mp3"
                 try:
                     matched_tracks = await asyncio.to_thread(
                         search_songs_hybrid,
                         raw_user_text,
-                        2,
+                        3,
                         self.db.get_all_media(),
+                        wants_sc,
                     )
                     if matched_tracks:
                         top_track = matched_tracks[0]
-                        media_bytes = await asyncio.to_thread(
-                            convert_track_to_media_bytes,
-                            top_track,
-                            target_fmt,
-                            "192k",
-                            7_500_000,
-                        )
                         out_fname = top_track["mp4_filename"] if target_fmt == "mp4" else top_track["mp3_filename"]
-                        discord_media_file = discord.File(
-                            io.BytesIO(media_bytes),
-                            filename=out_fname,
-                        )
-                        if is_sov and self.db.r2.is_configured:
-                            mime = "video/mp4" if target_fmt == "mp4" else "audio/mpeg"
-                            ok_r2, r2_key, r2_url = await asyncio.to_thread(
-                                self.db.r2.archive_sovereign_media, out_fname, media_bytes, mime
+                        try:
+                            media_bytes = await asyncio.to_thread(
+                                convert_track_to_media_bytes,
+                                top_track,
+                                target_fmt,
+                                "192k",
+                                7_500_000,
                             )
-                            if ok_r2:
-                                self.db.log_r2_media_download(top_track["title"], target_fmt, r2_key, r2_url, len(media_bytes))
+                            discord_media_file = discord.File(
+                                io.BytesIO(media_bytes),
+                                filename=out_fname,
+                            )
+                            if is_sov and self.db.r2.is_configured:
+                                mime = "video/mp4" if target_fmt == "mp4" else "audio/mpeg"
+                                ok_r2, r2_key, r2_url = await asyncio.to_thread(
+                                    self.db.r2.archive_sovereign_media, out_fname, media_bytes, mime
+                                )
+                                if ok_r2:
+                                    self.db.log_r2_media_download(top_track["title"], target_fmt, r2_key, r2_url, len(media_bytes))
 
-                        video_link_note = (
-                            f"Official Video Link: {top_track['webpage_url']} "
-                            if top_track.get("is_video")
-                            else ""
-                        )
-                        clean_prompt = (
-                            f"[SYSTEM MEDIA ATTACHMENT — Playable {target_fmt.upper()} file '{out_fname}' "
-                            f"({top_track['title']} by {top_track['artist']} — {top_track['source_label']}) is attached directly. "
-                            f"{video_link_note}"
-                            f"STRICT RULE: Do NOT invent extra URLs.]\n"
-                            f"{clean_prompt}"
-                        )
+                            video_link_note = (
+                                f"Official Link: {top_track['webpage_url']} "
+                                if top_track.get("is_video")
+                                else ""
+                            )
+                            clean_prompt = (
+                                f"[SYSTEM MEDIA ATTACHMENT — Playable {target_fmt.upper()} '{out_fname}' "
+                                f"({top_track['title']} by {top_track['artist']}) is attached. {video_link_note}]\n"
+                                f"{clean_prompt}"
+                            )
+                        except Exception as size_or_conv_err:
+                            clean_prompt = (
+                                f"[SYSTEM MEDIA NOTICE: Matched '{top_track['title']}' by {top_track['artist']} "
+                                f"({top_track['webpage_url']}), but file exceeded Discord upload cap ({size_or_conv_err}). "
+                                f"Share the link above concisely.]\n"
+                                f"{clean_prompt}"
+                            )
                     else:
                         clean_prompt = (
-                            "[SYSTEM MEDIA NOTICE: No verified playable stream was found for this query. "
-                            "STRICT RULE: Do NOT invent or output any URLs or links.]\n"
+                            "[SYSTEM MEDIA NOTICE: No verified playable stream matched. Do NOT invent URLs.]\n"
                             f"{clean_prompt}"
                         )
                 except Exception as audio_err:
                     self.db.record_unresolved_issue("discord_media_error", f"Discord media error for: {raw_user_text[:60]}", str(audio_err), self.profile.mode_key)
                     print(f"Discord audio conversion notice: {audio_err}")
 
-            if is_sov:
-                clean_prompt = (
-                    f"[Speaking directly to your beloved Creator and Sovereign, {self.profile.creator_name}. "
-                    f"Keep your counsel sharp, warm, and natural without repeating her name unnecessarily]:\n"
-                    f"{clean_prompt}"
+            # Trim repetitive entry greetings & enforce 75% shorter Discord pacing
+            is_returning_recently = self._has_recent_user_session(user_id, minutes=60) and not was_silenced
+            is_detailed_request = any(
+                k in clean_lower for k in ("guide", "explain", "detail", "step by step", "strategy", "ratio", "breakdown", "list")
+            )
+
+            pacing_directives: List[str] = []
+            if is_returning_recently:
+                pacing_directives.append(
+                    "NO GREETING / NO PREAMBLE: You are already in conversation with this user. "
+                    "Do NOT use an opening greeting, title, or ceremonial intro—start directly with the answer."
                 )
+            else:
+                pacing_directives.append(
+                    "FIRST TURN / RE-ACTIVATION: Keep any opening greeting to at most 4–6 words before answering."
+                )
+
+            if not is_detailed_request:
+                pacing_directives.append(
+                    "DISCORD BREVITY (75% SHORTER): Keep your entire response to 1–3 crisp, punchy sentences (under 350 characters). No fluff."
+                )
+
+            if is_sov:
+                pacing_directives.append(
+                    f"Speaking to Creator {self.profile.creator_name}: be direct and natural without repeating her name."
+                )
+
+            clean_prompt = f"[{' | '.join(pacing_directives)}]\n{clean_prompt}"
 
             user_history = self.db.get_active_user_context(
                 user_id,
                 raw_user_text,
-                timeout_minutes=120,
-                max_turns=14,
-                char_limit=1800,
+                timeout_minutes=60,
+                max_turns=10,
+                char_limit=1200,
             )
             contents = self.engine.build_conversation_contents(
                 history_messages=user_history,
                 current_prompt=clean_prompt,
-                max_turns=14,
+                max_turns=10,
             )
             self.db.save_chat(user_id, channel_id, "user", raw_user_text)
 
             async with message.channel.typing():
                 try:
                     response_obj = await self.engine.call_gemini_async(contents)
-                    reply_text = response_obj.text if response_obj and response_obj.text else "The celestial threads waver... no response was formed."
+                    reply_text = response_obj.text if response_obj and response_obj.text else "The threads waver... try again in a moment."
                 except Exception as e:
                     err_str = str(e)
                     if "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
-                        reply_text = "The cosmic resonance stream across all keys is currently exhausted. Please give the ley lines a moment to replenish."
+                        reply_text = "Rate limit reached across keys—give the ley lines a moment to recharge."
                     else:
-                        reply_text = f"A rift occurred in the resonance stream: `{e}`"
+                        reply_text = f"Resonance stream error: `{e}`"
+
+                if relay_note:
+                    reply_text = f"{reply_text}\n\n{relay_note}"
 
                 if matched_tracks and "Media & Audio Notice:" not in reply_text:
                     reply_text = f"{reply_text}{AUDIO_OWNERSHIP_NOTICE}"
 
                 self.db.save_chat(user_id, channel_id, "model", reply_text)
 
-                if "joke" in clean_prompt.lower() and len(reply_text) < 300:
+                if "joke" in clean_prompt.lower() and len(reply_text) < 250:
                     self.db.add_joke(reply_text, added_by=self.profile.bot_name)
 
                 if len(reply_text) <= 2000:
