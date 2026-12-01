@@ -1,14 +1,18 @@
 """
 web_ui.py
 Encapsulates the Streamlit multi-page application:
-  - Multi-turn conversation memory
+  - Multi-turn conversation memory with trimmed non-repetitive entry greetings
   - Multi-site Media & Music cards with Embedded Video Players ABOVE download links,
-    both MP3 Audio and MP4 Video conversions, and automatic Sovereign R2 archival
-  - Delegated modular domain calculators
-  - Site-wide persistent mode switching
-  - Restored Discord Broadcaster Channel Dropdown + Channel Name field
-  - Self-Upgrade & GitHub Actions CI/CD Studio (unresolved problems ledger, autonomous
-    capability/mode generation, PR & CI status inspection, Sovereign approval/merge)
+    both MP3 Audio (192 kbps / 128 kbps) and MP4 Video conversions, an on-demand
+    "Load SoundCloud Results" extension button, and automatic Sovereign R2 archival
+  - Delegated modular domain calculators (KoA March, Realtor Payment, Counselling Wellness,
+    Coding AST Sandbox, Music Deck & BPM Studio)
+  - Gaming Mode HTML Guide Maker (AI/template generation, live <iframe> preview,
+    WYSIWYG visual editor, .html download, direct GitHub repo save, and Cloudflare R2 backup)
+  - General Free Forms Email Relay capability + Admin trigger/destination editor
+  - Site-wide persistent mode switching (plus ?mode=<key> URL embed support)
+  - Discord Broadcaster Channel Dropdown + Channel Name field
+  - Self-Upgrade & GitHub Actions CI/CD Studio
   - Cloudflare R2 & GitHub Dated Backup Vault (YYYY/MM/DD)
 """
 
@@ -33,6 +37,8 @@ from capabilities import (
     search_songs_hybrid,
     convert_track_to_media_bytes,
 )
+from capabilities.form_relay import FormRelayManager
+from modes.gaming.guide_maker import render_guide_maker_studio
 from discord_worker import DiscordWorker
 
 
@@ -42,6 +48,7 @@ class StreamlitUI:
         self.db = db
         self.engine = engine
         self.discord_worker = discord_worker
+        self.form_relay = FormRelayManager()
 
         self.sovereign_key = get_secret_or_env("AERITH_KEY", "cosmic_resonance_key")
         self.alliance_key = get_secret_or_env("ALLIANCE_KEY", "alliance_honor_key")
@@ -71,6 +78,9 @@ class StreamlitUI:
 
         if "chat_cleared_at" not in st.session_state:
             st.session_state.chat_cleared_at = None
+
+        if "last_web_interaction_ts" not in st.session_state:
+            st.session_state.last_web_interaction_ts = None
 
     @property
     def is_admin(self) -> bool:
@@ -107,7 +117,7 @@ class StreamlitUI:
                 self.db.log_r2_media_download(title, media_type, r2_key, r2_url, len(raw_bytes))
                 st.toast(f"☁️ Archived to Sovereign R2: {r2_key}")
 
-    def _render_track_cards(self, tracks: List[Dict[str, Any]], msg_index: int) -> None:
+    def _render_track_cards(self, tracks: List[Dict[str, Any]], msg_index: int, media_query: str = "") -> None:
         for idx, track in enumerate(tracks):
             tid = str(track.get("track_id", f"{msg_index}_{idx}"))
             extractor = track.get("extractor", "http")
@@ -115,9 +125,14 @@ class StreamlitUI:
             link_url = track.get("webpage_url") or stream_url
             is_preview = bool(track.get("is_preview", False))
             is_video = bool(track.get("is_video", False))
-            dur = track.get("duration_str", "")
-            src_label = track.get("source_label", "Full Track")
-            badge = f"🟡 {src_label}" if is_preview else f"🟢 {src_label}{f' ({dur})' if dur else ''}"
+            dur = track.get("duration_str", "n/a")
+            platform = track.get("platform") or track.get("source_label", "Full Track")
+            bitrate = track.get("bitrate", "192 kbps")
+            badge = (
+                f"🟡 {track.get('source_label', '30s Preview')}"
+                if is_preview
+                else f"🟢 Source: {platform} • Duration: {dur} • {bitrate}"
+            )
             audio_fmt = "audio/mp4" if is_preview else "audio/mpeg"
 
             with st.container(border=True):
@@ -126,9 +141,8 @@ class StreamlitUI:
                     if track.get("artwork"):
                         st.image(track["artwork"], width=68)
                 with col_info:
-                    st.markdown(f"**{track['title']}** — {track['artist']}  `{badge}`")
-                    if track.get("album"):
-                        st.caption(track["album"])
+                    st.markdown(f"**{track['title']}** — {track['artist']}")
+                    st.caption(badge)
 
                 if is_video and link_url:
                     try:
@@ -149,10 +163,10 @@ class StreamlitUI:
 
                 with b_mp3:
                     if tid not in st.session_state.converted_mp3s:
-                        if st.button("🎵 Prepare MP3", key=f"conv_mp3_{msg_index}_{idx}_{tid}", width="stretch"):
-                            with st.spinner("Extracting & encoding MP3 audio..."):
+                        if st.button(f"🎵 MP3 Download ({bitrate})", key=f"conv_mp3_{msg_index}_{idx}_{tid}", width="stretch"):
+                            with st.spinner(f"Extracting & encoding {bitrate} MP3 audio..."):
                                 try:
-                                    mp3_bytes = convert_track_to_media_bytes(track, output_format="mp3")
+                                    mp3_bytes = convert_track_to_media_bytes(track, output_format="mp3", bitrate=bitrate)
                                     st.session_state.converted_mp3s[tid] = mp3_bytes
                                     self._archive_to_r2_if_sovereign(
                                         track.get("mp3_filename", "track.mp3"),
@@ -171,7 +185,7 @@ class StreamlitUI:
                 if b_mp4 is not None:
                     with b_mp4:
                         if tid not in st.session_state.converted_mp4s:
-                            if st.button("🎬 Prepare MP4", key=f"conv_mp4_{msg_index}_{idx}_{tid}", width="stretch"):
+                            if st.button("🎬 MP4 Download", key=f"conv_mp4_{msg_index}_{idx}_{tid}", width="stretch"):
                                 with st.spinner("Downloading MP4 video..."):
                                     try:
                                         mp4_bytes = convert_track_to_media_bytes(track, output_format="mp4")
@@ -194,7 +208,7 @@ class StreamlitUI:
                     mp3_data = st.session_state.converted_mp3s[tid]
                     st.audio(mp3_data, format="audio/mpeg")
                     st.download_button(
-                        label="⬇️ Download MP3 Audio",
+                        label="⬇️ Save MP3 File",
                         data=mp3_data,
                         file_name=track.get("mp3_filename", "track.mp3"),
                         mime="audio/mpeg",
@@ -205,13 +219,34 @@ class StreamlitUI:
                 if tid in st.session_state.converted_mp4s:
                     mp4_data = st.session_state.converted_mp4s[tid]
                     st.download_button(
-                        label="⬇️ Download MP4 Video",
+                        label="⬇️ Save MP4 File",
                         data=mp4_data,
                         file_name=track.get("mp4_filename", "video.mp4"),
                         mime="video/mp4",
                         key=f"dl_mp4_{msg_index}_{idx}_{tid}",
                         width="stretch",
                     )
+
+        has_soundcloud = any(t.get("platform") == "SoundCloud" for t in tracks)
+        if media_query and not has_soundcloud and msg_index < len(st.session_state.web_messages):
+            if st.button("🎧 Load SoundCloud results", key=f"load_sc_{msg_index}", width="stretch"):
+                with st.spinner("Loading SoundCloud results (128 kbps)..."):
+                    try:
+                        sc_tracks = search_songs_hybrid(
+                            media_query,
+                            limit=4,
+                            local_media=self.db.get_all_media(),
+                            include_soundcloud=True,
+                        )
+                        existing_ids = {t.get("track_id") for t in tracks}
+                        new_sc = [t for t in sc_tracks if t.get("platform") == "SoundCloud" and t.get("track_id") not in existing_ids]
+                        if new_sc:
+                            st.session_state.web_messages[msg_index]["tracks"] = tracks + new_sc
+                            st.rerun()
+                        else:
+                            st.info("No additional SoundCloud matches found for this query.")
+                    except Exception as sc_err:
+                        st.error(f"SoundCloud lookup notice: {sc_err}")
 
     def render_sidebar_auth(self) -> None:
         with st.sidebar:
@@ -315,16 +350,30 @@ class StreamlitUI:
                     {"role": "assistant", "content": self.profile.welcome_message}
                 ]
                 st.session_state.chat_cleared_at = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                st.session_state.last_web_interaction_ts = None
                 st.rerun()
 
         for idx, msg in enumerate(st.session_state.web_messages):
             with st.chat_message(msg["role"]):
                 st.markdown(msg["content"])
                 if msg.get("tracks"):
-                    self._render_track_cards(msg["tracks"], msg_index=idx)
+                    self._render_track_cards(
+                        msg["tracks"],
+                        msg_index=idx,
+                        media_query=msg.get("media_query", ""),
+                    )
 
         user_input = st.chat_input(self.profile.get_str("chat_input_placeholder", "Speak with Aurora..."))
         if user_input:
+            now_dt = datetime.now(timezone.utc)
+            prev_ts = st.session_state.last_web_interaction_ts
+            is_fresh_or_reactivated = (
+                len(st.session_state.web_messages) <= 1
+                or prev_ts is None
+                or (now_dt - prev_ts).total_seconds() > 3600
+            )
+            st.session_state.last_web_interaction_ts = now_dt
+
             st.session_state.web_messages.append({"role": "user", "content": user_input})
             with st.chat_message("user"):
                 st.markdown(user_input)
@@ -334,7 +383,7 @@ class StreamlitUI:
             if user_input.startswith("!profile "):
                 facts = user_input.replace("!profile ", "").strip()
                 self.db.update_l1_profile(web_uid, facts)
-                reply = f"Celestial record inscribed into your profile: `{facts}`"
+                reply = f"Recorded to profile: `{facts}`"
                 with st.chat_message("assistant"):
                     st.markdown(reply)
                 st.session_state.web_messages.append({"role": "assistant", "content": reply})
@@ -343,7 +392,7 @@ class StreamlitUI:
             if user_input.startswith("!note "):
                 note_text = user_input.replace("!note ", "").strip()
                 self.db.add_l2_episode(web_uid, "Web Note", note_text)
-                reply = f"Episode anchored in long-term memory: `{note_text}`"
+                reply = f"Note saved to long-term memory: `{note_text}`"
                 with st.chat_message("assistant"):
                     st.markdown(reply)
                 st.session_state.web_messages.append({"role": "assistant", "content": reply})
@@ -360,6 +409,16 @@ class StreamlitUI:
                     category="Sovereign Strategy",
                 )
                 st.toast(f"✨ Inscribed into Permanent Knowledge Records: {topic_key}")
+
+            # Check Free Forms Email Relay conditions
+            relay_note = self.form_relay.evaluate_and_relay(
+                message_text=user_input,
+                mode_key=self.profile.mode_key,
+                platform="Web UI",
+                sender_label=web_uid,
+            )
+            if relay_note:
+                st.toast(relay_note)
 
             prompt_parts: List[str] = []
 
@@ -384,12 +443,13 @@ class StreamlitUI:
 
             found_tracks: List[Dict[str, Any]] = []
             if is_song_request(user_input):
-                with st.status("🎵 Searching YouTube, Dailymotion, SoundCloud & open audio archives...", expanded=False):
+                with st.status("🎵 Searching YouTube & open audio archives...", expanded=False):
                     try:
                         found_tracks = search_songs_hybrid(
                             user_input,
-                            limit=4,
+                            limit=5,
                             local_media=self.db.get_all_media(),
+                            include_soundcloud=("soundcloud" in user_input.lower()),
                         )
                     except Exception as song_err:
                         self.db.record_unresolved_issue("media_search", f"Media search error: {user_input[:60]}", str(song_err), self.profile.mode_key)
@@ -405,19 +465,29 @@ class StreamlitUI:
                         "for ONLY these verified matches render directly below your reply:\n"
                         f"{track_lines}\n"
                         "STRICT RULE: Do NOT output raw URLs or guessed hyperlinks in your text reply. "
-                        "Introduce the matched tracks in character and note that embedded video and MP3/MP4 download controls appear below.]"
+                        "Introduce the matched tracks briefly without a long greeting.]"
                     )
                 else:
                     self.db.record_unresolved_issue("media_no_match", f"No playable stream matched: {user_input[:80]}", user_input, self.profile.mode_key)
                     prompt_parts.append(
                         "[SYSTEM MEDIA NOTICE: No verified playable stream was found for this query. "
-                        "STRICT RULE: Do NOT invent, guess, or output any URLs or links. Apologize briefly in character and ask for the exact title/artist or a direct video link.]"
+                        "STRICT RULE: Do NOT invent, guess, or output any URLs or links.]"
                     )
+
+            # Trim repetitive opening preambles on continuing conversations
+            if not is_fresh_or_reactivated:
+                prompt_parts.append(
+                    "[CONTINUING DIALOGUE — NO GREETING / NO PREAMBLE: Skip all introductory greetings, "
+                    "titles, or ceremonial openers. Begin directly with the substantive answer in sentence one.]"
+                )
+            else:
+                prompt_parts.append(
+                    "[SESSION START / RE-ACTIVATION: Keep any opening greeting to a single short line before answering.]"
+                )
 
             if self.is_admin:
                 prompt_parts.append(
-                    f"[Speaking directly to your beloved Creator and Sovereign, {self.profile.creator_name}. "
-                    f"Keep your counsel sharp, warm, and natural without repeating her name unnecessarily.]"
+                    f"[Speaking to Creator {self.profile.creator_name}: keep counsel direct, sharp, and natural without repeating her name.]"
                 )
 
             prompt_parts.append(user_input)
@@ -439,24 +509,28 @@ class StreamlitUI:
                 history_for_model = prior_session_msgs
 
             with st.chat_message("assistant"):
-                with st.spinner(f"{self.profile.bot_name} is weaving a response..."):
+                with st.spinner(f"{self.profile.bot_name} is responding..."):
                     web_reply = self.engine.call_gemini_sync(
                         prompt_payload=prompt_payload,
                         history_messages=history_for_model,
                         memory_context=ltm_context,
                     )
+                    if relay_note:
+                        web_reply = f"{web_reply}\n\n{relay_note}"
+
                     if found_tracks and "Media & Audio Notice:" not in web_reply:
                         web_reply = f"{web_reply}{AUDIO_OWNERSHIP_NOTICE}"
 
                     st.markdown(web_reply)
                     msg_idx = len(st.session_state.web_messages)
-                    if found_tracks:
-                        self._render_track_cards(found_tracks, msg_index=msg_idx)
-
                     assistant_record: Dict[str, Any] = {"role": "assistant", "content": web_reply}
                     if found_tracks:
                         assistant_record["tracks"] = found_tracks
+                        assistant_record["media_query"] = user_input
                     st.session_state.web_messages.append(assistant_record)
+
+                    if found_tracks:
+                        self._render_track_cards(found_tracks, msg_index=msg_idx, media_query=user_input)
 
                     self.db.save_chat(web_uid, "streamlit_web", "user", user_input)
                     self.db.save_chat(web_uid, "streamlit_web", "model", web_reply)
@@ -501,6 +575,10 @@ class StreamlitUI:
         st.caption(self.profile.get_str("calc_caption", "Interactive domain calculator."))
         self.profile.render_calculator()
 
+    def page_html_guide_maker(self) -> None:
+        self.render_banner()
+        render_guide_maker_studio(db=self.db, engine=self.engine)
+
     def page_lore_vault(self) -> None:
         self.render_banner()
         st.header(self.profile.get_str("vault_header", "Laughing Moon, Cosmic Trance & The Creator"))
@@ -533,6 +611,108 @@ class StreamlitUI:
                         st.video(item["url"])
                     else:
                         st.markdown(f"[🔗 Open Resource]({item['url']})")
+
+    def page_form_relay_admin(self) -> None:
+        self.render_banner()
+        st.header("📨 Free Forms Email Relay & Trigger Rules")
+        st.caption(
+            "Automatically forward user messages to your destination email via free form services "
+            "(Formsubmit.co, Web3Forms, or Formspree) whenever configured conditions are met."
+        )
+
+        cfg = self.form_relay.get_config()
+        with st.container(border=True):
+            st.subheader("1. Destination Email & Free Form Service Configuration")
+            with st.form("form_relay_settings_form"):
+                c1, c2 = st.columns(2)
+                en_relay = c1.checkbox("Enable Automated Form Email Relay", value=cfg["enabled"])
+                provider = c2.selectbox(
+                    "Free Form Service Provider:",
+                    options=["formsubmit", "web3forms", "formspree"],
+                    index=["formsubmit", "web3forms", "formspree"].index(cfg["provider"])
+                    if cfg["provider"] in ("formsubmit", "web3forms", "formspree")
+                    else 0,
+                    format_func=lambda p: {
+                        "formsubmit": "Formsubmit.co (Free Direct-to-Email, Zero Signup)",
+                        "web3forms": "Web3Forms (Free API Access Key)",
+                        "formspree": "Formspree (Free Form Endpoint / ID)",
+                    }[p],
+                )
+                d1, d2 = st.columns(2)
+                dest_email = d1.text_input(
+                    "Destination Email Address:",
+                    value=cfg["destination_email"],
+                    placeholder="you@example.com",
+                )
+                api_or_ep = d2.text_input(
+                    "API Key / Form ID (Optional for Formsubmit.co; required for Web3Forms/Formspree):",
+                    value=cfg["api_key_or_endpoint"],
+                    type="password",
+                )
+                subj_prefix = st.text_input(
+                    "Email Subject Prefix:",
+                    value=cfg["default_subject_prefix"],
+                )
+                if st.form_submit_button("💾 Save Form Relay Settings", width="stretch"):
+                    self.form_relay.save_config(
+                        enabled=en_relay,
+                        provider=provider,
+                        destination_email=dest_email,
+                        api_key_or_endpoint=api_or_ep,
+                        default_subject_prefix=subj_prefix,
+                    )
+                    st.success("Form Relay destination & provider settings saved!")
+                    st.rerun()
+
+            if st.button("🧪 Send Test Form Submission Now", key="test_form_relay_btn"):
+                ok_t, msg_t = self.form_relay.dispatch_form_submission(
+                    subject="Admin Test Verification",
+                    sender_label="Sovereign Admin",
+                    message_body="Verification ping from Aurora's Free Forms Email Relay.",
+                    mode_key=self.profile.mode_key,
+                    platform="Admin Console",
+                    rule_name="Manual Test",
+                )
+                if ok_t:
+                    st.success(msg_t)
+                else:
+                    st.error(msg_t)
+
+        with st.container(border=True):
+            st.subheader("2. Trigger Conditions & Keyword Rules (Double-Click to Edit)")
+            st.caption(
+                "When any visitor or Discord user sends a message containing one of the comma-separated "
+                "`trigger_keywords` in a matching `mode_scope` (`all`, `gaming`, `counselling`, `coding`, `music`, `realtor`), "
+                "Aurora automatically forwards their message to your email."
+            )
+            rules = self.form_relay.get_rules(active_only=False)
+            df_rules = pd.DataFrame(rules) if rules else pd.DataFrame(
+                columns=["id", "rule_name", "mode_scope", "trigger_keywords", "custom_subject", "auto_send", "active"]
+            )
+            edited_rules = st.data_editor(
+                df_rules,
+                num_rows="dynamic",
+                width="stretch",
+                column_config={
+                    "id": st.column_config.NumberColumn("ID", disabled=True),
+                    "mode_scope": st.column_config.SelectboxColumn(
+                        "Mode Scope",
+                        options=["all", "gaming", "counselling", "coding", "music", "realtor"],
+                        required=True,
+                    ),
+                    "trigger_keywords": st.column_config.TextColumn("Trigger Keywords (comma-separated)", width="large"),
+                },
+                key="form_relay_rules_editor",
+            )
+            if st.button("💾 Save Trigger Rules", width="stretch", key="save_form_rules_btn"):
+                self.form_relay.sync_rules(edited_rules.to_dict(orient="records"))
+                st.success("Updated Form Relay trigger rules!")
+                st.rerun()
+
+        logs = self.form_relay.get_recent_logs(limit=25)
+        if logs:
+            with st.expander(f"📋 Outbound Form Relay Dispatch Log ({len(logs)} recent)", expanded=False):
+                st.dataframe(pd.DataFrame(logs), width="stretch")
 
     def page_sovereign_forge(self) -> None:
         self.render_banner()
@@ -659,12 +839,12 @@ class StreamlitUI:
                 )
                 scope_key = scope_choice.split(" ", 1)[0]
                 target_mode_input = st.text_input(
-                    "Target Mode Key (e.g. 'all', 'gaming', 'realtor', 'counselling'):",
-                    value="all" if scope_key == "shared_capability" else "counselling",
+                    "Target Mode Key (e.g. 'all', 'gaming', 'realtor', 'counselling', 'coding', 'music'):",
+                    value="all" if scope_key == "shared_capability" else "gaming",
                 )
                 spec_desc = st.text_area(
                     "Describe the capability or new mode Aurora should build, validate, and test:",
-                    placeholder="Example: Build a Counselling & Wellness mode with a guided reflection journal and mood check-in calculator...",
+                    placeholder="Example: Add an alliance rally timer helper in gaming mode...",
                     height=130,
                 )
                 if st.form_submit_button("🚀 Synthesize, Validate & Push to GitHub CI/CD", width="stretch"):
@@ -816,8 +996,8 @@ class StreamlitUI:
                 en_voice = f1.checkbox("Enable Discord Chat Replies", value=self.profile.enable_discord_voice)
                 en_learn = f2.checkbox("Enable Auto-Learn", value=self.profile.enable_auto_learn)
                 en_scout = f2.checkbox("Enable KoA Auto-Scout", value=self.profile.enable_auto_scout)
-                en_calc = f3.checkbox("Show Calculator Page", value=self.profile.enable_calculator)
-                en_vault = f3.checkbox("Show Laughing Moon / Lore Page", value=self.profile.enable_lore_vault)
+                en_calc = f3.checkbox("Show Calculator / Studio Page", value=self.profile.enable_calculator)
+                en_vault = f3.checkbox("Show Lore / Media Vault Page", value=self.profile.enable_lore_vault)
 
                 st.divider()
                 w1, w2, w3 = st.columns(3)
@@ -857,7 +1037,7 @@ class StreamlitUI:
                 with st.container(border=True):
                     st.subheader("➕ Quick-Register Mode Override")
                     with st.form("create_new_mode_form"):
-                        new_mode_slug = st.text_input("New Mode Key (e.g. 'counselling', 'fitness'):")
+                        new_mode_slug = st.text_input("New Mode Key (e.g. 'fitness', 'study'):")
                         new_mode_title = st.text_input("New Mode Header Title:")
                         new_mode_bot = st.text_input("New Mode Bot Name:")
                         if st.form_submit_button("➕ Create Mode Override", width="stretch"):
@@ -1060,7 +1240,8 @@ class StreamlitUI:
             if self.db.r2.is_configured:
                 st.success(
                     f"✅ Connected to Cloudflare R2 Bucket: **`{self.db.r2.bucket}`** — "
-                    f"Stores Sovereign MP3/MP4 media (`media/YYYY/MM/DD/`), databases, full source zips, and changelogs (`backups/YYYY/MM/DD/`)."
+                    f"Stores Sovereign MP3/MP4 media (`media/YYYY/MM/DD/`), HTML guides (`guides/YYYY/MM/DD/`), "
+                    f"databases, full source zips, and changelogs (`backups/YYYY/MM/DD/`)."
                 )
                 r1, r2 = st.columns(2)
                 if r1.button("🚀 Run Full Dated R2 Backup Now (DB + Source ZIP + Changelog)", width="stretch"):
@@ -1093,7 +1274,7 @@ class StreamlitUI:
             else:
                 st.info(
                     "💡 Add `R2_ACCOUNT_ID`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, and `R2_BUCKET_NAME` to Secrets "
-                    "to enable automatic `YYYY/MM/DD` Cloudflare R2 archival for all Sovereign MP3/MP4 downloads, DBs, and changelogs."
+                    "to enable automatic `YYYY/MM/DD` Cloudflare R2 archival for all Sovereign MP3/MP4 downloads, HTML guides, DBs, and changelogs."
                 )
 
         with st.container(border=True):
@@ -1213,10 +1394,13 @@ class StreamlitUI:
             admin_pages = [
                 st.Page(self.page_self_upgrade_studio, title="🧬 Self-Upgrade & CI/CD Core"),
                 st.Page(self.page_sovereign_forge, title=self.profile.get_str("forge_nav", "🔥 Sovereign Knowledge Forge")),
+                st.Page(self.page_form_relay_admin, title="📨 Form Relay & Email Rules"),
                 st.Page(self.page_mode_string_studio, title=self.profile.get_str("studio_nav", "🎨 Mode, String & Persona Studio")),
                 st.Page(self.page_memory_inspector, title=self.profile.get_str("memory_nav", "🧠 Celestial Memory Inspector")),
                 st.Page(self.page_database_vault, title=self.profile.get_str("db_nav", "🗄️ Database & R2 Vault")),
             ]
+            if self.profile.mode_key == "gaming":
+                admin_pages.insert(1, st.Page(self.page_html_guide_maker, title="📜 HTML Guide Maker (WYSIWYG)"))
             if self.profile.enable_discord:
                 admin_pages.append(st.Page(self.page_silence_controller, title=self.profile.get_str("silence_nav", "🤫 Silence Veil & Abuse Ledger")))
                 admin_pages.append(st.Page(self.page_discord_broadcaster, title=self.profile.get_str("broadcast_nav", "📢 Discord Voice Broadcaster")))
