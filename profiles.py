@@ -1,19 +1,22 @@
 """
 profiles.py
-Core BotProfile & DomainConfig definitions with dynamic discovery of all mode packages
-under `modes/<mode_key>/profile.py` (gaming, realtor, counselling, coding, music, plus any custom modes),
-URL query parameter override (?mode=music) for webpage embeds, and trimmed non-repetitive voice directives.
+Core BotProfile & DomainConfig definitions with deployment namespace isolation
+(get_deployment_namespace, SITE_STATE_FILE), creator identifiers, dynamic discovery
+of all mode packages under `modes/<mode_key>/profile.py` (gaming, realtor, counselling,
+coding, music, plus any custom modes), URL query parameter override (?mode=music)
+for webpage embeds, and trimmed non-repetitive voice directives.
 """
 
 import os
+import re
 import json
 import importlib
 from typing import List, Dict, Any, Optional, Callable
 import streamlit as st
 
 
-SITE_STATE_FILE = "site_state.json"
 CUSTOM_MODES_FILE = "custom_modes_registry.json"
+AERITH_IDENTIFIERS = ["aerith", "aeri", "thebr0kenst4r", "the broken star"]
 
 
 def get_secret_or_env(key: str, default: Any = "") -> Any:
@@ -28,6 +31,26 @@ def get_secret_or_env(key: str, default: Any = "") -> Any:
     return default
 
 
+def get_deployment_namespace() -> str:
+    """
+    Returns a sanitized namespace identifier for the current deployment
+    (e.g. 'music' for aurora-music.streamlit.app with APP_MODE='music' or SITE_ID='music',
+    or 'primary' for the main deployment) so multiple apps sharing one GitHub db-vault
+    keep isolated site_state files.
+    """
+    raw = (
+        get_secret_or_env("DEPLOYMENT_NAMESPACE", "")
+        or get_secret_or_env("SITE_ID", "")
+        or get_secret_or_env("APP_MODE", "")
+        or "primary"
+    )
+    clean = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(raw).strip().lower()).strip("_")
+    return clean or "primary"
+
+
+SITE_STATE_FILE = f"site_state_{get_deployment_namespace()}.json"
+
+
 class BotProfile:
     def __init__(
         self,
@@ -36,6 +59,7 @@ class BotProfile:
         page_icon: str = "✨",
         bot_name: str = "Aurora",
         creator_name: str = "Aerith",
+        creator_identifiers: Optional[List[str]] = None,
         header_title: str = "✨ Aurora — The Broken Star",
         header_subtitle: str = "Sovereign AI Core",
         gateway_status_text: str = "Resonance Active",
@@ -58,14 +82,17 @@ class BotProfile:
         app_public_url: str = "",
         ui_strings: Optional[Dict[str, str]] = None,
         seed_docs: Optional[List[tuple]] = None,
-        seed_jokes: Optional[List[tuple]] = None,
+        seed_jokes: Optional[List[Any]] = None,
+        seed_media: Optional[List[tuple]] = None,
         calculator_renderer: Optional[Callable[[], None]] = None,
+        **kwargs: Any,
     ):
         self.mode_key = mode_key.lower().strip()
         self.page_title = page_title
         self.page_icon = page_icon
         self.bot_name = bot_name
         self.creator_name = creator_name
+        self.creator_identifiers = creator_identifiers or list(AERITH_IDENTIFIERS)
         self.header_title = header_title
         self.header_subtitle = header_subtitle
         self.gateway_status_text = gateway_status_text
@@ -88,8 +115,19 @@ class BotProfile:
         self.app_public_url = app_public_url
         self.ui_strings = dict(ui_strings or {})
         self.seed_docs = seed_docs or []
-        self.seed_jokes = seed_jokes or []
+        # Normalize seed_jokes to plain strings so SQLite INSERT OR IGNORE INTO jokes (joke, added_by) always succeeds
+        normalized_jokes: List[str] = []
+        for item in (seed_jokes or []):
+            if isinstance(item, (list, tuple)) and item:
+                normalized_jokes.append(str(item[0]))
+            elif isinstance(item, str) and item.strip():
+                normalized_jokes.append(item.strip())
+        self.seed_jokes = normalized_jokes
+        self.seed_media = seed_media or []
         self.calculator_renderer = calculator_renderer
+
+        for extra_k, extra_v in kwargs.items():
+            setattr(self, extra_k, extra_v)
 
         self._defaults_snapshot = {
             "page_title": self.page_title,
@@ -243,7 +281,7 @@ class DomainConfig:
 
     @classmethod
     def get_active_mode_key(cls, db: Any = None) -> str:
-        # 1. Allow per-page URL query override (?mode=music) for embedding specific modes on external webpages
+        # 1. Per-page URL query override (?mode=music) for webpage embeds
         try:
             url_mode = str(st.query_params.get("mode", "")).lower().strip()
             if url_mode and url_mode in cls.get_available_modes():
@@ -251,16 +289,17 @@ class DomainConfig:
         except Exception:
             pass
 
-        # 2. Check site_state.json (persistent site-wide switcher)
-        if os.path.exists(SITE_STATE_FILE):
-            try:
-                with open(SITE_STATE_FILE, "r", encoding="utf-8") as f:
-                    state = json.load(f)
-                    saved_mode = str(state.get("active_mode", "")).lower().strip()
-                    if saved_mode:
-                        return saved_mode
-            except Exception:
-                pass
+        # 2. Deployment-scoped site_state_<namespace>.json (or legacy site_state.json)
+        for state_path in (SITE_STATE_FILE, "site_state.json"):
+            if os.path.exists(state_path):
+                try:
+                    with open(state_path, "r", encoding="utf-8") as f:
+                        state = json.load(f)
+                        saved_mode = str(state.get("active_mode", "")).lower().strip()
+                        if saved_mode:
+                            return saved_mode
+                except Exception:
+                    pass
 
         # 3. Fallback to APP_MODE secret/env or 'gaming'
         return str(get_secret_or_env("APP_MODE", "gaming")).lower().strip() or "gaming"
@@ -272,9 +311,8 @@ class DomainConfig:
             json.dump({"active_mode": clean}, f, indent=2)
         if db is not None and hasattr(db, "vault") and getattr(db.vault, "is_configured", False):
             try:
-                site_id = get_secret_or_env("SITE_ID", "primary")
                 db.vault.push_bytes_to_vault(
-                    f"backups/site_state_{site_id}.json",
+                    f"backups/{SITE_STATE_FILE}",
                     json.dumps({"active_mode": clean}).encode("utf-8"),
                     f"Switch site mode to {clean}",
                 )
@@ -305,3 +343,5 @@ class DomainConfig:
         if db is not None and hasattr(db, "get_mode_override"):
             fallback.apply_overrides(db.get_mode_override(target))
         return fallback
+
+    get_profile = load_profile
