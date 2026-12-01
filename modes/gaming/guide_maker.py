@@ -5,7 +5,7 @@ Gaming Mode HTML Guide Maker:
   - Renders live embedded <iframe> preview
   - Provides interactive WYSIWYG visual editing (contentEditable + formatting toolbar) AND raw HTML editing
   - Supports downloading standalone .html files
-  - Saves directly to GitHub repository (guides/<slug>.html on main)
+  - Saves directly to GitHub repository (guides/<slug>.html on main) via engine.upgrader.gh or db.vault
   - Saves dated + latest backups directly to Cloudflare R2 (guides/YYYY/MM/DD/<slug>.html)
 """
 
@@ -322,7 +322,7 @@ def render_guide_maker_studio(db: Any, engine: Any) -> None:
     with tab_wysiwyg:
         st.caption(
             "Click anywhere inside the visual canvas below to type, edit headings, tables, or bullet points directly. "
-            "Use the toolbar to format text, then click **Copy Updated HTML** and paste/apply below (or use the Raw HTML tab)."
+            "Use the toolbar to format text, then click **Export Edited HTML Below** and paste/apply below (or use the Raw HTML tab)."
         )
         escaped_json_html = (
             st.session_state.guide_maker_html
@@ -420,6 +420,8 @@ def render_guide_maker_studio(db: Any, engine: Any) -> None:
         if st.button("🐙 Save to GitHub Repo (`guides/`)", width="stretch", key="gm_save_gh_btn"):
             with st.spinner(f"Committing guides/{slug}.html to GitHub..."):
                 gh_client = getattr(engine.upgrader, "gh", None) if engine and hasattr(engine, "upgrader") else None
+                if not gh_client or not getattr(gh_client, "is_configured", False):
+                    gh_client = getattr(db, "vault", None) if db else None
                 ok_gh, msg_gh = _commit_html_to_github(
                     gh_client,
                     f"guides/{slug}.html",
