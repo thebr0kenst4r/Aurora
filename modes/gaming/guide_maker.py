@@ -10,6 +10,7 @@ Gaming Mode HTML Guide Maker:
 """
 
 import re
+import json
 import base64
 from datetime import datetime, timezone
 from typing import Any, Tuple
@@ -324,12 +325,7 @@ def render_guide_maker_studio(db: Any, engine: Any) -> None:
             "Click anywhere inside the visual canvas below to type, edit headings, tables, or bullet points directly. "
             "Use the toolbar to format text, then click **Export Edited HTML Below** and paste/apply below (or use the Raw HTML tab)."
         )
-        escaped_json_html = (
-            st.session_state.guide_maker_html
-            .replace("\\", "\\\\")
-            .replace("`", "\\`")
-            .replace("${", "\\${")
-        )
+        safe_js_html_literal = json.dumps(st.session_state.guide_maker_html).replace("</", "<\\/")
         wysiwyg_widget = f"""
         <div style="font-family: sans-serif; background: #0f172a; padding: 10px; border-radius: 10px; border: 1px solid #334155;">
           <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px; padding-bottom:8px; border-bottom:1px solid #334155;">
@@ -349,7 +345,7 @@ def render_guide_maker_studio(db: Any, engine: Any) -> None:
         </div>
         <script>
           const frame = document.getElementById('wysiwygFrame');
-          const initialHtml = `{escaped_json_html}`;
+          const initialHtml = {safe_js_html_literal};
           frame.onload = function() {{
             try {{
               frame.contentDocument.designMode = "on";
