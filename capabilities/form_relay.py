@@ -215,10 +215,16 @@ class FormRelayManager:
         c = conn.cursor()
         c.execute("DELETE FROM form_relay_rules")
         for r in rules_list:
-            name = str(r.get("rule_name", "")).strip()
-            keywords = str(r.get("trigger_keywords", "")).strip()
+            raw_name = r.get("rule_name")
+            raw_kw = r.get("trigger_keywords")
+            name = "" if raw_name is None or str(raw_name).lower() == "nan" else str(raw_name).strip()
+            keywords = "" if raw_kw is None or str(raw_kw).lower() == "nan" else str(raw_kw).strip()
             if not name or not keywords:
                 continue
+            raw_scope = r.get("mode_scope")
+            scope = "all" if raw_scope is None or str(raw_scope).lower() in ("", "nan", "none") else str(raw_scope).strip().lower()
+            raw_subj = r.get("custom_subject")
+            subj = "" if raw_subj is None or str(raw_subj).lower() in ("nan", "none") else str(raw_subj).strip()
             c.execute(
                 """
                 INSERT INTO form_relay_rules (rule_name, mode_scope, trigger_keywords, custom_subject, auto_send, active)
@@ -226,11 +232,11 @@ class FormRelayManager:
                 """,
                 (
                     name,
-                    str(r.get("mode_scope", "all")).strip().lower() or "all",
+                    scope,
                     keywords,
-                    str(r.get("custom_subject", "")).strip(),
-                    1 if r.get("auto_send", True) else 0,
-                    1 if r.get("active", True) else 0,
+                    subj,
+                    1 if bool(r.get("auto_send", True)) else 0,
+                    1 if bool(r.get("active", True)) else 0,
                 ),
             )
         conn.commit()
