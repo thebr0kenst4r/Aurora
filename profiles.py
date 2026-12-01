@@ -65,6 +65,7 @@ class BotProfile:
         gateway_status_text: str = "Resonance Active",
         welcome_message: str = "Resonance open. How can I help?",
         db_filename: str = "aurora_core.db",
+        db_dir: str = "",
         self_identity_description: str = "",
         creator_relationship_instruction: str = "",
         system_instruction: str = "",
@@ -98,6 +99,7 @@ class BotProfile:
         self.gateway_status_text = gateway_status_text
         self.welcome_message = welcome_message
         self.db_filename = db_filename
+        self.db_dir = db_dir
         self.self_identity_description = self_identity_description
         self.creator_relationship_instruction = creator_relationship_instruction
         self.system_instruction = system_instruction
@@ -158,7 +160,19 @@ class BotProfile:
 
     @property
     def db_file(self) -> str:
+        return self.resolved_db_path
+
+    @property
+    def resolved_db_path(self) -> str:
+        base_dir = self.db_dir or str(get_secret_or_env("DB_DIR", "")).strip()
+        if base_dir:
+            os.makedirs(base_dir, exist_ok=True)
+            return os.path.join(base_dir, self.db_filename)
         return self.db_filename
+
+    @property
+    def effective_system_prompt(self) -> str:
+        return self.build_full_system_prompt()
 
     def get_str(self, key: str, default: str = "") -> str:
         return self.ui_strings.get(key, default)
