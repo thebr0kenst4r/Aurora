@@ -37,8 +37,16 @@ from capabilities import (
     search_songs_hybrid,
     convert_track_to_media_bytes,
 )
-from capabilities.form_relay import FormRelayManager
-from modes.gaming.guide_maker import render_guide_maker_studio
+try:
+    from capabilities.form_relay import FormRelayManager
+except ImportError:
+    FormRelayManager = None
+
+try:
+    from modes.gaming.guide_maker import render_guide_maker_studio
+except ImportError:
+    render_guide_maker_studio = None
+
 from discord_worker import DiscordWorker
 
 
@@ -48,7 +56,7 @@ class StreamlitUI:
         self.db = db
         self.engine = engine
         self.discord_worker = discord_worker
-        self.form_relay = FormRelayManager()
+        self.form_relay = FormRelayManager() if FormRelayManager is not None else None
 
         self.sovereign_key = get_secret_or_env("AERITH_KEY", "cosmic_resonance_key")
         self.alliance_key = get_secret_or_env("ALLIANCE_KEY", "alliance_honor_key")
@@ -159,7 +167,8 @@ class StreamlitUI:
                     b_mp4 = None
 
                 with b_src:
-                    st.link_button("🔗 Open Source", link_url, width="stretch")
+                    if link_url and str(link_url).startswith("http"):
+                        st.link_button("🔗 Open Source", link_url, width="stretch")
 
                 with b_mp3:
                     if tid not in st.session_state.converted_mp3s:
@@ -411,11 +420,15 @@ class StreamlitUI:
                 st.toast(f"✨ Inscribed into Permanent Knowledge Records: {topic_key}")
 
             # Check Free Forms Email Relay conditions
-            relay_note = self.form_relay.evaluate_and_relay(
-                message_text=user_input,
-                mode_key=self.profile.mode_key,
-                platform="Web UI",
-                sender_label=web_uid,
+            relay_note = (
+                self.form_relay.evaluate_and_relay(
+                    message_text=user_input,
+                    mode_key=self.profile.mode_key,
+                    platform="Web UI",
+                    sender_label=web_uid,
+                )
+                if self.form_relay is not None
+                else None
             )
             if relay_note:
                 st.toast(relay_note)
@@ -577,7 +590,10 @@ class StreamlitUI:
 
     def page_html_guide_maker(self) -> None:
         self.render_banner()
-        render_guide_maker_studio(db=self.db, engine=self.engine)
+        if render_guide_maker_studio is not None:
+            render_guide_maker_studio(db=self.db, engine=self.engine)
+        else:
+            st.warning("Upload `modes/gaming/guide_maker.py` to enable the HTML Guide Maker studio.")
 
     def page_lore_vault(self) -> None:
         self.render_banner()
@@ -614,6 +630,9 @@ class StreamlitUI:
 
     def page_form_relay_admin(self) -> None:
         self.render_banner()
+        if self.form_relay is None:
+            st.warning("Upload `capabilities/form_relay.py` to enable the Free Forms Email Relay.")
+            return
         st.header("📨 Free Forms Email Relay & Trigger Rules")
         st.caption(
             "Automatically forward user messages to your destination email via free form services "
