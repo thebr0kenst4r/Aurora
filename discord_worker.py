@@ -29,7 +29,10 @@ from capabilities import (
     search_songs_hybrid,
     convert_track_to_media_bytes,
 )
-from capabilities.form_relay import FormRelayManager
+try:
+    from capabilities.form_relay import FormRelayManager
+except ImportError:
+    FormRelayManager = None
 
 LEARN_REACTION_EMOJIS = {"📌", "🌟", "⭐"}
 
@@ -39,7 +42,7 @@ class DiscordWorker:
         self.profile = profile
         self.db = db
         self.engine = engine
-        self.form_relay = FormRelayManager()
+        self.form_relay = FormRelayManager() if FormRelayManager is not None else None
         self.token = get_secret_or_env("DISCORD_TOKEN", "")
         raw_channels = get_secret_or_env("ALLOWED_CHANNELS", "")
         self.allowed_channel_ids = [ch.strip() for ch in str(raw_channels).split(",") if ch.strip()]
@@ -389,12 +392,16 @@ class DiscordWorker:
                 return
 
             # Check Free Forms Email Relay conditions
-            relay_note = await asyncio.to_thread(
-                self.form_relay.evaluate_and_relay,
-                raw_user_text,
-                self.profile.mode_key,
-                "Discord",
-                f"{message.author.name} ({user_id})",
+            relay_note = (
+                await asyncio.to_thread(
+                    self.form_relay.evaluate_and_relay,
+                    raw_user_text,
+                    self.profile.mode_key,
+                    "Discord",
+                    f"{message.author.name} ({user_id})",
+                )
+                if self.form_relay is not None
+                else None
             )
 
             if any(rt in clean_prompt.lower() for rt in REMEMBER_TRIGGERS):
