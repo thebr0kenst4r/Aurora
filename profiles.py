@@ -1,155 +1,107 @@
 """
 profiles.py
-Master Mode Registry, Base Profile Class & Global Site-Wide Mode Persistence.
-Supports built-in modes ('gaming', 'realtor') as well as dynamically generated mode
-packages under modes/<mode_key>/ created by Aurora's Self-Upgrade Core.
-Respects DATA_DIR for seamless migration from Streamlit Cloud to a dedicated server.
+Core BotProfile & DomainConfig definitions with dynamic discovery of all mode packages
+under `modes/<mode_key>/profile.py` (gaming, realtor, counselling, coding, music, plus any custom modes),
+URL query parameter override (?mode=music) for webpage embeds, and trimmed non-repetitive voice directives.
 """
 
 import os
 import json
-import copy
 import importlib
-from datetime import datetime, timezone
-from dataclasses import dataclass, field
-from typing import List, Dict, Tuple, Any, Optional, Callable
+from typing import List, Dict, Any, Optional, Callable
 import streamlit as st
 
-from modes import discover_mode_packages
+
+SITE_STATE_FILE = "site_state.json"
+CUSTOM_MODES_FILE = "custom_modes_registry.json"
 
 
-def get_secret_or_env(key: str, default: str = "") -> str:
+def get_secret_or_env(key: str, default: Any = "") -> Any:
     val = os.environ.get(key)
-    if val is not None and str(val).strip() != "":
-        return str(val).strip()
+    if val not in (None, ""):
+        return val
     try:
         if key in st.secrets:
-            return str(st.secrets[key]).strip()
+            return st.secrets[key]
     except Exception:
         pass
     return default
 
 
-def get_data_dir() -> str:
-    base = get_secret_or_env("DATA_DIR", ".") or "."
-    if base != ".":
-        os.makedirs(base, exist_ok=True)
-    return base
-
-
-SITE_STATE_FILE = os.path.join(get_data_dir(), "site_state.json")
-CUSTOM_MODES_FILE = os.path.join(get_data_dir(), "custom_modes.json")
-
-
-def get_deployment_namespace() -> str:
-    explicit_id = get_secret_or_env("SITE_ID", "")
-    if explicit_id:
-        return explicit_id.lower().strip().replace(" ", "_")
-    base_secret_mode = get_secret_or_env("APP_MODE", "gaming").lower().strip()
-    return base_secret_mode if base_secret_mode else "gaming"
-
-
-@st.cache_resource
-def _get_global_site_state_holder() -> Dict[str, Any]:
-    default_mode = get_secret_or_env("APP_MODE", "gaming").lower().strip() or "gaming"
-    active_mode = default_mode
-
-    if os.path.exists(SITE_STATE_FILE):
-        try:
-            with open(SITE_STATE_FILE, "r", encoding="utf-8") as f:
-                data = json.load(f)
-                if isinstance(data, dict) and data.get("active_mode"):
-                    active_mode = str(data["active_mode"]).lower().strip()
-        except Exception as e:
-            print(f"[Global Mode State Notice] Could not read {SITE_STATE_FILE}: {e}")
-
-    custom_modes: List[str] = []
-    if os.path.exists(CUSTOM_MODES_FILE):
-        try:
-            with open(CUSTOM_MODES_FILE, "r", encoding="utf-8") as f:
-                cdata = json.load(f)
-                if isinstance(cdata, list):
-                    custom_modes = [str(m).lower().strip() for m in cdata if str(m).strip()]
-        except Exception:
-            pass
-
-    return {
-        "active_mode": active_mode,
-        "custom_modes": custom_modes,
-    }
-
-
-@dataclass
 class BotProfile:
-    mode_key: str = "base"
-    page_title: str = "Aurora — The Broken Star"
-    page_icon: str = "✨"
-    bot_name: str = "Aurora"
-    header_title: str = "✨ Aurora — The Broken Star"
-    header_subtitle: str = "Eternal Strategist, Guardian & Celestial Lorekeeper"
-    gateway_status_text: str = "Gateway Connected • Public Sanctum & Celestial Resonance Active"
-    creator_name: str = "Aerith"
-    creator_identifiers: List[str] = field(
-        default_factory=lambda: ["aerith", "aeri", "thebr0kenst4r", "the broken star"]
-    )
-    db_filename: str = "aurora_core.db"
-    banner_html: str = ""
-    welcome_message: str = "I am Aurora. The celestial resonance chamber is open. How may I assist your campaign?"
+    def __init__(
+        self,
+        mode_key: str,
+        page_title: str = "Aurora AI",
+        page_icon: str = "✨",
+        bot_name: str = "Aurora",
+        creator_name: str = "Aerith",
+        header_title: str = "✨ Aurora — The Broken Star",
+        header_subtitle: str = "Sovereign AI Core",
+        gateway_status_text: str = "Resonance Active",
+        welcome_message: str = "Resonance open. How can I help?",
+        db_filename: str = "aurora_core.db",
+        self_identity_description: str = "",
+        creator_relationship_instruction: str = "",
+        system_instruction: str = "",
+        about_creator_markdown: str = "",
+        trusted_domains: Optional[List[str]] = None,
+        access_tiers: Optional[List[str]] = None,
+        enable_discord: bool = True,
+        enable_discord_voice: bool = True,
+        enable_auto_learn: bool = True,
+        enable_auto_scout: bool = False,
+        enable_calculator: bool = True,
+        enable_lore_vault: bool = True,
+        enable_keep_alive_ping: bool = False,
+        backup_interval_hours: float = 6.0,
+        app_public_url: str = "",
+        ui_strings: Optional[Dict[str, str]] = None,
+        seed_docs: Optional[List[tuple]] = None,
+        seed_jokes: Optional[List[tuple]] = None,
+        calculator_renderer: Optional[Callable[[], None]] = None,
+    ):
+        self.mode_key = mode_key.lower().strip()
+        self.page_title = page_title
+        self.page_icon = page_icon
+        self.bot_name = bot_name
+        self.creator_name = creator_name
+        self.header_title = header_title
+        self.header_subtitle = header_subtitle
+        self.gateway_status_text = gateway_status_text
+        self.welcome_message = welcome_message
+        self.db_filename = db_filename
+        self.self_identity_description = self_identity_description
+        self.creator_relationship_instruction = creator_relationship_instruction
+        self.system_instruction = system_instruction
+        self.about_creator_markdown = about_creator_markdown
+        self.trusted_domains = trusted_domains or []
+        self.access_tiers = access_tiers or ["Everyone", "Alliance Only", "Sovereign Only", "Draft"]
+        self.enable_discord = enable_discord
+        self.enable_discord_voice = enable_discord_voice
+        self.enable_auto_learn = enable_auto_learn
+        self.enable_auto_scout = enable_auto_scout
+        self.enable_calculator = enable_calculator
+        self.enable_lore_vault = enable_lore_vault
+        self.enable_keep_alive_ping = enable_keep_alive_ping
+        self.backup_interval_hours = backup_interval_hours
+        self.app_public_url = app_public_url
+        self.ui_strings = dict(ui_strings or {})
+        self.seed_docs = seed_docs or []
+        self.seed_jokes = seed_jokes or []
+        self.calculator_renderer = calculator_renderer
 
-    self_identity_description: str = ""
-    creator_relationship_instruction: str = ""
-    system_instruction: str = ""
-    about_creator_markdown: str = ""
-
-    trusted_domains: List[str] = field(default_factory=list)
-    access_tiers: List[str] = field(
-        default_factory=lambda: ["Everyone", "Alliance Only", "Sovereign Only", "Draft"]
-    )
-
-    enable_discord: bool = True
-    enable_discord_voice: bool = True
-    enable_auto_learn: bool = True
-    enable_auto_scout: bool = True
-    enable_calculator: bool = True
-    enable_lore_vault: bool = True
-    enable_keep_alive_ping: bool = True
-    backup_interval_hours: float = 3.0
-    app_public_url: str = "https://aurora-koa.streamlit.app"
-    calculator_type: str = "gaming_march"
-    calculator_renderer: Optional[Callable[[], None]] = field(default=None, repr=False)
-
-    ui_strings: Dict[str, str] = field(default_factory=dict)
-
-    seed_docs: List[Tuple[str, str, str, str, str, str]] = field(default_factory=list)
-    seed_jokes: List[str] = field(default_factory=list)
-    seed_media: List[Tuple[str, str, str, str]] = field(default_factory=list)
-
-    _python_defaults: Dict[str, Any] = field(default_factory=dict, init=False, repr=False)
-
-    @property
-    def resolved_db_path(self) -> str:
-        data_dir = get_data_dir()
-        if os.path.dirname(self.db_filename):
-            return self.db_filename
-        return os.path.join(data_dir, self.db_filename)
-
-    def snapshot_python_defaults(self) -> None:
-        self._python_defaults = {
+        self._defaults_snapshot = {
             "page_title": self.page_title,
-            "page_icon": self.page_icon,
-            "bot_name": self.bot_name,
             "header_title": self.header_title,
             "header_subtitle": self.header_subtitle,
             "gateway_status_text": self.gateway_status_text,
-            "creator_name": self.creator_name,
-            "banner_html": self.banner_html,
             "welcome_message": self.welcome_message,
             "self_identity_description": self.self_identity_description,
             "creator_relationship_instruction": self.creator_relationship_instruction,
             "system_instruction": self.system_instruction,
             "about_creator_markdown": self.about_creator_markdown,
-            "trusted_domains": copy.deepcopy(self.trusted_domains),
-            "access_tiers": copy.deepcopy(self.access_tiers),
+            "trusted_domains": list(self.trusted_domains),
             "enable_discord": self.enable_discord,
             "enable_discord_voice": self.enable_discord_voice,
             "enable_auto_learn": self.enable_auto_learn,
@@ -159,201 +111,197 @@ class BotProfile:
             "enable_keep_alive_ping": self.enable_keep_alive_ping,
             "backup_interval_hours": self.backup_interval_hours,
             "app_public_url": self.app_public_url,
-            "calculator_type": self.calculator_type,
-            "ui_strings": copy.deepcopy(self.ui_strings),
+            "ui_strings": dict(self.ui_strings),
         }
 
-    def revert_to_python_defaults(self) -> None:
-        if not self._python_defaults:
-            return
-        for k, v in self._python_defaults.items():
-            setattr(self, k, copy.deepcopy(v))
-
-    def get_python_default(self, attr_or_str_key: str) -> Any:
-        if attr_or_str_key in self._python_defaults:
-            return self._python_defaults[attr_or_str_key]
-        return self._python_defaults.get("ui_strings", {}).get(attr_or_str_key, "")
+    def get_str(self, key: str, default: str = "") -> str:
+        return self.ui_strings.get(key, default)
 
     def apply_overrides(self, overrides: Dict[str, Any]) -> None:
-        if not overrides or not isinstance(overrides, dict):
+        if not overrides:
             return
-        try:
-            scalar_attrs = [
-                "page_title", "page_icon", "bot_name", "header_title",
-                "header_subtitle", "gateway_status_text", "creator_name",
-                "banner_html", "welcome_message", "self_identity_description",
-                "creator_relationship_instruction", "system_instruction",
-                "about_creator_markdown", "enable_discord", "enable_discord_voice",
-                "enable_auto_learn", "enable_auto_scout", "enable_calculator",
-                "enable_lore_vault", "enable_keep_alive_ping", "backup_interval_hours",
-                "app_public_url", "calculator_type",
-            ]
-            for attr in scalar_attrs:
-                if attr in overrides and overrides[attr] is not None:
-                    val = overrides[attr]
-                    if isinstance(val, str) and val.strip() == "":
-                        continue
-                    setattr(self, attr, val)
+        for field in (
+            "page_title",
+            "header_title",
+            "header_subtitle",
+            "gateway_status_text",
+            "welcome_message",
+            "self_identity_description",
+            "creator_relationship_instruction",
+            "system_instruction",
+            "about_creator_markdown",
+            "trusted_domains",
+            "enable_discord",
+            "enable_discord_voice",
+            "enable_auto_learn",
+            "enable_auto_scout",
+            "enable_calculator",
+            "enable_lore_vault",
+            "enable_keep_alive_ping",
+            "backup_interval_hours",
+            "app_public_url",
+        ):
+            if field in overrides and overrides[field] is not None:
+                setattr(self, field, overrides[field])
+        if isinstance(overrides.get("ui_strings"), dict):
+            self.ui_strings.update(overrides["ui_strings"])
 
-            if "trusted_domains" in overrides and isinstance(overrides["trusted_domains"], list):
-                cleaned_domains = [str(d).strip().lower() for d in overrides["trusted_domains"] if str(d).strip()]
-                if cleaned_domains:
-                    self.trusted_domains = cleaned_domains
+    def revert_to_python_defaults(self) -> None:
+        self.apply_overrides(self._defaults_snapshot)
 
-            if "access_tiers" in overrides and isinstance(overrides["access_tiers"], list):
-                cleaned_tiers = [str(t).strip() for t in overrides["access_tiers"] if str(t).strip()]
-                if cleaned_tiers:
-                    self.access_tiers = cleaned_tiers
+    def build_full_system_prompt(self) -> str:
+        anti_bloat_rule = (
+            "CONVERSATIONAL PACING & ANTI-REPETITION RULE:\n"
+            "- NEVER open every reply with a repetitive greeting, title recital, or ceremonial preamble.\n"
+            "- Only use a brief greeting if the prompt explicitly indicates a new session, first contact, or re-activation after silence.\n"
+            "- In ongoing turns, answer directly in sentence one. Do not mention Aerith's name unless asked about her, defending her, or naturally warranted."
+        )
+        parts = [
+            self.self_identity_description,
+            self.creator_relationship_instruction,
+            self.system_instruction,
+            anti_bloat_rule,
+        ]
+        return "\n\n".join(p.strip() for p in parts if p and p.strip())
 
-            if "ui_strings" in overrides and isinstance(overrides["ui_strings"], dict):
-                for s_key, s_val in overrides["ui_strings"].items():
-                    if s_val is not None and str(s_val).strip() != "":
-                        self.ui_strings[s_key] = str(s_val)
-        except Exception as e:
-            print(f"[Profile Override Notice] Error applying override, reverting to Python defaults: {e}")
-            self.revert_to_python_defaults()
-
-    def get_str(self, key: str, fallback: str = "") -> str:
-        val = self.ui_strings.get(key, "")
-        if val and str(val).strip():
-            return str(val)
-        default_val = self._python_defaults.get("ui_strings", {}).get(key, "")
-        if default_val:
-            return str(default_val)
-        return fallback
+    def render_dynamic_banner(self) -> str:
+        return f"""
+        <div style="
+            background: linear-gradient(135deg, rgba(20,33,68,0.95) 0%, rgba(12,20,42,0.98) 100%);
+            border: 1px solid rgba(110,168,254,0.35);
+            border-radius: 12px;
+            padding: 14px 20px;
+            margin-bottom: 14px;
+            display: flex;
+            flex-wrap: wrap;
+            justify-content: space-between;
+            align-items: center;
+        ">
+            <div>
+                <div style="font-size: 20px; font-weight: 700; color: #f1f5f9;">{self.header_title}</div>
+                <div style="font-size: 13px; color: #93c5fd;">{self.header_subtitle}</div>
+            </div>
+            <div style="
+                background: rgba(56,189,248,0.14);
+                border: 1px solid rgba(56,189,248,0.35);
+                color: #bae6fd;
+                padding: 5px 12px;
+                border-radius: 999px;
+                font-size: 12px;
+            ">
+                {self.gateway_status_text}
+            </div>
+        </div>
+        """
 
     def render_calculator(self) -> None:
         if callable(self.calculator_renderer):
             self.calculator_renderer()
-        elif self.calculator_type == "realtor_mortgage":
-            from modes.realtor.payment_calculator import render_realtor_payment_calculator
-            render_realtor_payment_calculator()
         else:
-            from modes.gaming.march_calculator import render_gaming_march_calculator
-            render_gaming_march_calculator()
-
-    def build_effective_system_prompt(self) -> str:
-        sections = []
-        if self.self_identity_description.strip():
-            sections.append(f"[Self-Identity & Voice]:\n{self.self_identity_description.strip()}")
-        if self.system_instruction.strip():
-            sections.append(self.system_instruction.strip())
-        if self.creator_relationship_instruction.strip():
-            sections.append(f"[Creator & Sovereign Relationship Protocol]:\n{self.creator_relationship_instruction.strip()}")
-        return "\n\n".join(sections)
-
-    def render_dynamic_banner(self) -> str:
-        if self.banner_html and "{header_title}" in self.banner_html:
-            try:
-                return self.banner_html.format(
-                    header_title=self.header_title,
-                    header_subtitle=self.header_subtitle,
-                    gateway_status_text=self.gateway_status_text,
-                )
-            except Exception:
-                pass
-        return self.banner_html
+            st.info(f"No interactive calculator configured for `{self.mode_key}` mode yet.")
 
 
 class DomainConfig:
-    @classmethod
-    def get_available_modes(cls, custom_modes_from_db: Optional[List[str]] = None) -> List[str]:
-        holder = _get_global_site_state_holder()
-        modes = list(discover_mode_packages().keys())
-        for m in holder.get("custom_modes", []):
-            if m and m not in modes:
-                modes.append(m)
-        if custom_modes_from_db:
-            for m in custom_modes_from_db:
-                if m and m not in modes:
-                    modes.append(m)
-        return modes
+    BUILTIN_MODES = ["gaming", "realtor", "counselling", "coding", "music"]
 
     @classmethod
-    def register_custom_mode(cls, mode_slug: str, db: Any = None) -> None:
-        clean_slug = mode_slug.lower().strip().replace(" ", "_")
-        if not clean_slug:
-            return
-        holder = _get_global_site_state_holder()
-        discovered = discover_mode_packages()
-        if clean_slug not in holder["custom_modes"] and clean_slug not in discovered:
-            holder["custom_modes"].append(clean_slug)
-        try:
-            with open(CUSTOM_MODES_FILE, "w", encoding="utf-8") as f:
-                json.dump(holder["custom_modes"], f, indent=2)
-            if db is not None and hasattr(db, "sync_json_file_to_vault"):
-                db.sync_json_file_to_vault(CUSTOM_MODES_FILE, "backups/custom_modes.json", f"Registered custom mode {clean_slug}")
-        except Exception as e:
-            print(f"[Custom Mode Registry Notice]: {e}")
-
-    @classmethod
-    def get_active_mode_key(cls) -> str:
-        holder = _get_global_site_state_holder()
-        return holder["active_mode"]
-
-    @classmethod
-    def set_active_mode_key(cls, new_mode: str, db: Any = None) -> str:
-        clean_mode = new_mode.lower().strip().replace(" ", "_")
-        if not clean_mode:
-            return cls.get_active_mode_key()
-
-        holder = _get_global_site_state_holder()
-        holder["active_mode"] = clean_mode
-
-        payload = {
-            "active_mode": clean_mode,
-            "deployment_namespace": get_deployment_namespace(),
-            "updated_at": datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC"),
-        }
-        try:
-            with open(SITE_STATE_FILE, "w", encoding="utf-8") as f:
-                json.dump(payload, f, indent=2)
-            if db is not None and hasattr(db, "sync_json_file_to_vault"):
-                ns = get_deployment_namespace()
-                db.sync_json_file_to_vault(
-                    SITE_STATE_FILE,
-                    f"backups/site_state_{ns}.json",
-                    f"Switched deployment [{ns}] mode globally to '{clean_mode}'",
-                )
-        except Exception as e:
-            print(f"[Global Mode Persist Notice]: {e}")
-
-        return clean_mode
-
-    @classmethod
-    def load_base_profile_from_python_file(cls, mode_key: str = "") -> BotProfile:
-        target_mode = (mode_key or cls.get_active_mode_key()).lower().strip()
-        registry = discover_mode_packages()
-
-        if target_mode in registry:
-            module_name, class_name = registry[target_mode]
+    def get_available_modes(cls, custom_keys: Optional[List[str]] = None) -> List[str]:
+        discovered = list(cls.BUILTIN_MODES)
+        if os.path.isdir("modes"):
+            for entry in sorted(os.listdir("modes")):
+                if os.path.isfile(os.path.join("modes", entry, "profile.py")) and entry not in discovered:
+                    discovered.append(entry)
+        if os.path.exists(CUSTOM_MODES_FILE):
             try:
-                mod = importlib.import_module(module_name)
-                importlib.reload(mod)
-                prof_cls = getattr(mod, class_name)
-                profile: BotProfile = prof_cls()
-            except Exception as e:
-                print(f"Error importing {module_name}.{class_name}: {e}")
-                from modes.gaming.profile import GamingProfile
-                profile = GamingProfile()
-        else:
-            from modes.gaming.profile import GamingProfile
-            profile = GamingProfile()
-            profile.mode_key = target_mode
-            profile.db_filename = f"{target_mode}_core.db"
-            profile.page_title = f"{target_mode.title()} AI Core"
-            profile.header_title = f"✨ {target_mode.title()} AI Core"
-            profile.enable_discord = False
-            profile.enable_auto_scout = False
-
-        profile.snapshot_python_defaults()
-        return profile
+                with open(CUSTOM_MODES_FILE, "r", encoding="utf-8") as f:
+                    for k in json.load(f):
+                        if k not in discovered:
+                            discovered.append(k)
+            except Exception:
+                pass
+        for k in (custom_keys or []):
+            if k and k not in discovered:
+                discovered.append(k)
+        return discovered
 
     @classmethod
-    def load_profile(cls, mode_key: str = "", db: Any = None) -> BotProfile:
-        profile = cls.load_base_profile_from_python_file(mode_key)
+    def register_custom_mode(cls, mode_key: str, db: Any = None) -> None:
+        clean = mode_key.lower().strip().replace(" ", "_")
+        if not clean:
+            return
+        existing = []
+        if os.path.exists(CUSTOM_MODES_FILE):
+            try:
+                with open(CUSTOM_MODES_FILE, "r", encoding="utf-8") as f:
+                    existing = json.load(f)
+            except Exception:
+                existing = []
+        if clean not in existing:
+            existing.append(clean)
+            with open(CUSTOM_MODES_FILE, "w", encoding="utf-8") as f:
+                json.dump(existing, f, indent=2)
+
+    @classmethod
+    def get_active_mode_key(cls, db: Any = None) -> str:
+        # 1. Allow per-page URL query override (?mode=music) for embedding specific modes on external webpages
+        try:
+            url_mode = str(st.query_params.get("mode", "")).lower().strip()
+            if url_mode and url_mode in cls.get_available_modes():
+                return url_mode
+        except Exception:
+            pass
+
+        # 2. Check site_state.json (persistent site-wide switcher)
+        if os.path.exists(SITE_STATE_FILE):
+            try:
+                with open(SITE_STATE_FILE, "r", encoding="utf-8") as f:
+                    state = json.load(f)
+                    saved_mode = str(state.get("active_mode", "")).lower().strip()
+                    if saved_mode:
+                        return saved_mode
+            except Exception:
+                pass
+
+        # 3. Fallback to APP_MODE secret/env or 'gaming'
+        return str(get_secret_or_env("APP_MODE", "gaming")).lower().strip() or "gaming"
+
+    @classmethod
+    def set_active_mode_key(cls, mode_key: str, db: Any = None) -> None:
+        clean = mode_key.lower().strip()
+        with open(SITE_STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump({"active_mode": clean}, f, indent=2)
+        if db is not None and hasattr(db, "vault") and getattr(db.vault, "is_configured", False):
+            try:
+                site_id = get_secret_or_env("SITE_ID", "primary")
+                db.vault.push_bytes_to_vault(
+                    f"backups/site_state_{site_id}.json",
+                    json.dumps({"active_mode": clean}).encode("utf-8"),
+                    f"Switch site mode to {clean}",
+                )
+            except Exception:
+                pass
+
+    @classmethod
+    def load_profile(cls, mode_key: Optional[str] = None, db: Any = None) -> BotProfile:
+        target = (mode_key or cls.get_active_mode_key(db=db)).lower().strip()
+        try:
+            mod = importlib.import_module(f"modes.{target}.profile")
+            if hasattr(mod, "get_profile"):
+                prof = mod.get_profile()
+                if db is not None and hasattr(db, "get_mode_override"):
+                    prof.apply_overrides(db.get_mode_override(target))
+                return prof
+        except Exception as imp_err:
+            print(f"Mode package loader notice ({target}): {imp_err}")
+
+        fallback = BotProfile(
+            mode_key=target,
+            page_title=f"Aurora — {target.title()} Core",
+            header_title=f"✨ Aurora — {target.title()} Core",
+            bot_name="Aurora",
+            db_filename=f"{target}_core.db",
+            enable_discord=False,
+        )
         if db is not None and hasattr(db, "get_mode_override"):
-            overrides = db.get_mode_override(profile.mode_key)
-            if overrides:
-                profile.apply_overrides(overrides)
-        return profile
+            fallback.apply_overrides(db.get_mode_override(target))
+        return fallback
