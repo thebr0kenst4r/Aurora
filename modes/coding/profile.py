@@ -1,6 +1,7 @@
 """
 modes/coding/profile.py
-Complete Coding & Software Architecture profile for Aurora.
+Complete Coding & Software Architecture profile for Aurora with schema-aligned seed_docs
+(keyword, topic, category, access_tier, content, verified_by) and seed_jokes.
 """
 
 from profiles import BotProfile
@@ -67,32 +68,32 @@ def get_profile() -> BotProfile:
             (
                 "pterodactyl",
                 "NexCloud / Pterodactyl Container Best Practices",
-                "Keep pip caches and temporary FFmpeg/yt-dlp files inside /home/container/.tmp rather than /tmp (which is a small RAM-backed tmpfs). Use --protocol http2 for cloudflared tunnels when UDP/QUIC is filtered.",
-                "Aerith",
                 "Infrastructure",
                 "Everyone",
+                "Keep pip caches and temporary FFmpeg/yt-dlp files inside /home/container/.tmp rather than /tmp (which is a small RAM-backed tmpfs). Use --protocol http2 for cloudflared tunnels when UDP/QUIC is filtered.",
+                "Aerith",
             ),
             (
                 "github api",
                 "GitHub REST API Direct Commit Pattern",
-                "To create or update a file on a branch via GitHub REST API: GET /repos/{owner}/{repo}/contents/{path}?ref={branch} to fetch the current blob 'sha' (if updating), then PUT base64-encoded content with {'message': ..., 'content': ..., 'branch': ..., 'sha': ...}.",
-                "Aerith",
                 "CI/CD & Git",
                 "Everyone",
+                "To create or update a file on a branch via GitHub REST API: GET /repos/{owner}/{repo}/contents/{path}?ref={branch} to fetch the current blob 'sha' (if updating), then PUT base64-encoded content with {'message': ..., 'content': ..., 'branch': ..., 'sha': ...}.",
+                "Aerith",
             ),
             (
                 "streamlit state",
                 "Streamlit Session & Cache Isolation",
-                "Use @st.cache_resource for shared singletons (database pools, background threads) and st.session_state for per-browser-tab UI state. Always provide unique widget keys inside loops.",
-                "Aerith",
                 "Frontend / Streamlit",
                 "Everyone",
+                "Use @st.cache_resource for shared singletons (database pools, background threads) and st.session_state for per-browser-tab UI state. Always provide unique widget keys inside loops.",
+                "Aerith",
             ),
         ],
         seed_jokes=[
-            ("There are only two hard things in computer science: cache invalidation, naming things, and off-by-one errors.", "Aurora"),
-            ("It works on my container—now let's check /tmp disk space and environment variables.", "Aurora"),
-            ("A SQL query walks into two tables and asks: 'Mind if I join you?'", "Aurora"),
+            "There are only two hard things in computer science: cache invalidation, naming things, and off-by-one errors.",
+            "It works on my container—now let's check /tmp disk space and environment variables.",
+            "A SQL query walks into two tables and asks: 'Mind if I join you?'",
         ],
         calculator_renderer=render_code_sandbox,
     )
