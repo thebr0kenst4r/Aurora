@@ -1,6 +1,8 @@
 """
 modes/music/profile.py
-Dedicated Music Mode profile for The Broken Star / webpage music embed.
+Dedicated Music Mode profile for The Broken Star / webpage music embed with
+schema-aligned seed_docs (keyword, topic, category, access_tier, content, verified_by)
+and seed_jokes.
 """
 
 from profiles import BotProfile
@@ -68,23 +70,23 @@ def get_profile() -> BotProfile:
             (
                 "broken star",
                 "The Broken Star — Sonic Identity",
-                "The Broken Star fuses uplifting 136–140 BPM cosmic trance arpeggios, emotional minor-key breakdowns, and sci-fi narrative chapters crafted by Aerith.",
-                "Aerith",
                 "Artist Lore",
                 "Everyone",
+                "The Broken Star fuses uplifting 136–140 BPM cosmic trance arpeggios, emotional minor-key breakdowns, and sci-fi narrative chapters crafted by Aerith.",
+                "Aerith",
             ),
             (
                 "uplifting trance",
                 "Cosmic Trance Arrangement Structure",
-                "Classic 138 BPM structure: 16-bar DJ intro, 32-bar bassline & arp build, emotional orchestral/pad breakdown, tension snare roll, and euphoric supersaw climax.",
-                "Aerith",
                 "Production",
                 "Everyone",
+                "Classic 138 BPM structure: 16-bar DJ intro, 32-bar bassline & arp build, emotional orchestral/pad breakdown, tension snare roll, and euphoric supersaw climax.",
+                "Aerith",
             ),
         ],
         seed_jokes=[
-            ("When the supersaw pad opens at 138 BPM, gravity becomes optional.", "Aurora"),
-            ("A dotted-eighth delay is the secret doorway to astral space.", "Aurora"),
+            "When the supersaw pad opens at 138 BPM, gravity becomes optional.",
+            "A dotted-eighth delay is the secret doorway to astral space.",
         ],
         calculator_renderer=render_music_studio,
     )
