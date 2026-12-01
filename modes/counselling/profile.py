@@ -1,6 +1,7 @@
 """
 modes/counselling/profile.py
-Complete Counselling & Wellness profile for Aurora.
+Complete Counselling & Wellness profile for Aurora with schema-aligned seed_docs
+(keyword, topic, category, access_tier, content, verified_by) and seed_jokes.
 """
 
 from profiles import BotProfile
@@ -69,32 +70,32 @@ def get_profile() -> BotProfile:
             (
                 "grounding",
                 "5-4-3-2-1 Sensory Grounding",
-                "When anxiety spikes, anchor to the present: name 5 things you see, 4 you can touch, 3 you hear, 2 you smell, and 1 you taste. Pair with slow 4-7-8 breathing.",
-                "Aerith",
                 "Somatic Regulation",
                 "Everyone",
+                "When anxiety spikes, anchor to the present: name 5 things you see, 4 you can touch, 3 you hear, 2 you smell, and 1 you taste. Pair with slow 4-7-8 breathing.",
+                "Aerith",
             ),
             (
                 "boundaries",
                 "Healthy Emotional Boundaries",
-                "Clear boundaries protect compassion: use 'I' statements, separate what is within your control from others' reactions, and allow yourself a 24-hour pause before major commitments.",
-                "Aerith",
                 "Relational Clarity",
                 "Everyone",
+                "Clear boundaries protect compassion: use 'I' statements, separate what is within your control from others' reactions, and allow yourself a 24-hour pause before major commitments.",
+                "Aerith",
             ),
             (
                 "burnout",
                 "Burnout Recovery Protocol",
-                "Recovery requires reducing cognitive load before adding new habits: audit energy drains, protect uninterrupted sleep, and break tasks into 15-minute low-friction steps.",
-                "Aerith",
                 "Stress & Energy",
                 "Everyone",
+                "Recovery requires reducing cognitive load before adding new habits: audit energy drains, protect uninterrupted sleep, and break tasks into 15-minute low-friction steps.",
+                "Aerith",
             ),
         ],
         seed_jokes=[
-            ("You do not have to solve your entire life tonight; taking one steady breath right now is enough.", "Aurora"),
-            ("Rest is not a reward you earn after exhaustion—it is part of how you stay whole.", "Aurora"),
-            ("Notice how far you have already walked through storms you once thought impossible.", "Aurora"),
+            "You do not have to solve your entire life tonight; taking one steady breath right now is enough.",
+            "Rest is not a reward you earn after exhaustion—it is part of how you stay whole.",
+            "Notice how far you have already walked through storms you once thought impossible.",
         ],
         calculator_renderer=render_wellness_calculator,
     )
