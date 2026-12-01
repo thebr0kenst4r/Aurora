@@ -152,6 +152,14 @@ class BotProfile:
             "ui_strings": dict(self.ui_strings),
         }
 
+    @property
+    def mode(self) -> str:
+        return self.mode_key
+
+    @property
+    def db_file(self) -> str:
+        return self.db_filename
+
     def get_str(self, key: str, default: str = "") -> str:
         return self.ui_strings.get(key, default)
 
@@ -201,6 +209,8 @@ class BotProfile:
             anti_bloat_rule,
         ]
         return "\n\n".join(p.strip() for p in parts if p and p.strip())
+
+    build_effective_system_prompt = build_full_system_prompt
 
     def render_dynamic_banner(self) -> str:
         return f"""
@@ -320,19 +330,20 @@ class DomainConfig:
                 pass
 
     @classmethod
-    def load_profile(cls, mode_key: Optional[str] = None, db: Any = None) -> BotProfile:
-        target = (mode_key or cls.get_active_mode_key(db=db)).lower().strip()
+    def load_base_profile_from_python_file(cls, mode_key: Optional[str] = None) -> BotProfile:
+        """
+        Loads the pristine base BotProfile directly from `modes/<mode_key>/profile.py`
+        before DatabaseManager applies database/studio overrides.
+        """
+        target = (mode_key or cls.get_active_mode_key()).lower().strip()
         try:
             mod = importlib.import_module(f"modes.{target}.profile")
             if hasattr(mod, "get_profile"):
-                prof = mod.get_profile()
-                if db is not None and hasattr(db, "get_mode_override"):
-                    prof.apply_overrides(db.get_mode_override(target))
-                return prof
+                return mod.get_profile()
         except Exception as imp_err:
             print(f"Mode package loader notice ({target}): {imp_err}")
 
-        fallback = BotProfile(
+        return BotProfile(
             mode_key=target,
             page_title=f"Aurora — {target.title()} Core",
             header_title=f"✨ Aurora — {target.title()} Core",
@@ -340,8 +351,13 @@ class DomainConfig:
             db_filename=f"{target}_core.db",
             enable_discord=False,
         )
+
+    @classmethod
+    def load_profile(cls, mode_key: Optional[str] = None, db: Any = None) -> BotProfile:
+        target = (mode_key or cls.get_active_mode_key(db=db)).lower().strip()
+        prof = cls.load_base_profile_from_python_file(target)
         if db is not None and hasattr(db, "get_mode_override"):
-            fallback.apply_overrides(db.get_mode_override(target))
-        return fallback
+            prof.apply_overrides(db.get_mode_override(target))
+        return prof
 
     get_profile = load_profile
