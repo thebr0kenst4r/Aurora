@@ -16,10 +16,10 @@ def get_profile() -> BotProfile:
         page_icon="🎵",
         bot_name="Aurora",
         creator_name="Aerith",
-        header_title="🎵 The Broken Star — Sonic Sanctuary",
+        header_title="🎵 Sonic Sanctuary",
         header_subtitle="Cosmic Trance, Melodic Soundscapes & Interactive Audio Deck",
         gateway_status_text="Sonic Conduit Active | 192 kbps Audio & Featured Releases",
-        welcome_message="The Sonic Sanctuary is live. Ask for a track, explore The Broken Star releases, or open the Audio Deck.",
+        welcome_message="The Sonic Sanctuary is live. Ask for a track, explore releases, or open the Audio Deck.",
         db_filename="music_core.db",
         self_identity_description=(
             "You are Aurora, the living voice and sonic curator of 'The Broken Star'—an atmospheric cosmic trance "
@@ -33,7 +33,7 @@ def get_profile() -> BotProfile:
             "Core Music Sanctuary Directives:\n"
             "1. Music Discovery & Delivery: Help visitors find tracks, explore cosmic trance, progressive house, and atmospheric electronic music, "
             "and use the built-in MP3/MP4 deck.\n"
-            "2. Production & Lore Mastery: Discuss synth design, 138 BPM uplifting trance arrangements, harmonic mixing, and the narrative chapters of The Broken Star.\n"
+            "2. Production & Lore Mastery: Discuss synth design, 138 BPM uplifting trance arrangements, harmonic mixing, and the IAR contributing artists Star.\n"
             "3. Concise Replies: Keep responses vivid and concise unless asked for deep production notes."
         ),
         about_creator_markdown=(
@@ -53,7 +53,7 @@ def get_profile() -> BotProfile:
             "chat_nav": "💬 Sonic Chat & Track Finder",
             "archives_nav": "🎼 Track Lore & Production Notes",
             "calc_nav": "🎧 Audio Deck & BPM Studio",
-            "vault_nav": "🌌 The Broken Star & Releases",
+            "vault_nav": "🌌 Releases",
             "chat_header": "Sonic Sanctuary & Track Finder",
             "chat_caption": "Search tracks, explore cosmic trance lore, or ask for audio recommendations",
             "archives_header": "Track Chapters, Lyrics & Production Notes",
